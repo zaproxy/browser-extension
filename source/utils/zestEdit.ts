@@ -20,6 +20,7 @@
 import RawStatement from '../types/zestScript/RawStatement';
 import {
   DEFAULT_WINDOW_HANDLE,
+  ZEST_ACTION_SLEEP,
   ZEST_CLIENT_ELEMENT_CLEAR,
   ZEST_CLIENT_ELEMENT_CLICK,
   ZEST_CLIENT_ELEMENT_MOUSE_OVER,
@@ -29,6 +30,7 @@ import {
   ZEST_CLIENT_LAUNCH,
   ZEST_CLIENT_SWITCH_TO_FRAME,
   ZEST_CLIENT_WINDOW_CLOSE,
+  ZEST_CLIENT_WINDOW_HANDLE,
   ZEST_COMMENT,
 } from './constants';
 import i18n from './i18n';
@@ -84,6 +86,13 @@ const ELEMENT_DEFAULTS = {
   windowHandle: DEFAULT_WINDOW_HANDLE,
   type: 'id',
   element: '',
+};
+
+const WINDOW_HANDLE_FIELD: FieldDef = {
+  key: 'windowHandle',
+  labelKey: 'edit.field.windowHandle',
+  kind: 'text',
+  required: true,
 };
 
 const ENABLED_FIELD: FieldDef = {
@@ -171,9 +180,32 @@ const STATEMENT_TYPES: StatementTypeDef[] = [
     elementType: ZEST_CLIENT_WINDOW_CLOSE,
     labelKey: 'edit.type.closeWindow',
     fields: [
+      WINDOW_HANDLE_FIELD,
       {key: 'sleepInSeconds', labelKey: 'edit.field.sleep', kind: 'number'},
     ],
     defaults: {windowHandle: DEFAULT_WINDOW_HANDLE, sleepInSeconds: 0},
+  },
+  {
+    elementType: ZEST_CLIENT_WINDOW_HANDLE,
+    labelKey: 'edit.type.windowHandle',
+    fields: [
+      WINDOW_HANDLE_FIELD,
+      {key: 'url', labelKey: 'edit.field.url', kind: 'text', required: true},
+      {key: 'regex', labelKey: 'edit.field.regex', kind: 'boolean'},
+    ],
+    defaults: {windowHandle: 'windowHandle2', url: '', regex: true},
+  },
+  {
+    elementType: ZEST_ACTION_SLEEP,
+    labelKey: 'edit.type.sleep',
+    fields: [
+      {
+        key: 'milliseconds',
+        labelKey: 'edit.field.milliseconds',
+        kind: 'number',
+      },
+    ],
+    defaults: {milliseconds: 1000},
   },
   {
     elementType: ZEST_COMMENT,

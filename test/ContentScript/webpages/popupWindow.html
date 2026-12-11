@@ -1,0 +1,9 @@
+<html>
+    <head>
+    </head>
+    <body>
+        <input type="text" id="popup-input" />
+        <button id="popup-submit" onclick="window.opener.document.getElementById('result').textContent += document.getElementById('popup-input').value + ';'">submit</button>
+        <button id="popup-close" onclick="window.close()">close</button>
+    </body>
+</html>

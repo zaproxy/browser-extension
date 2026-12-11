@@ -49,6 +49,67 @@ test('new statements have defaults', () => {
   });
 });
 
+test('popup window statements have defaults', () => {
+  expect(newStatement('ZestActionSleep')).toEqual({
+    milliseconds: 1000,
+    index: 0,
+    enabled: true,
+    elementType: 'ZestActionSleep',
+  });
+  expect(newStatement('ZestClientWindowHandle')).toEqual({
+    windowHandle: 'windowHandle2',
+    url: '',
+    regex: true,
+    index: 0,
+    enabled: true,
+    elementType: 'ZestClientWindowHandle',
+  });
+});
+
+test('edits popup window statements', () => {
+  const sleepDef = typeDef('ZestActionSleep');
+  const sleep = newStatement('ZestActionSleep');
+  expect(
+    applyFieldValues(sleepDef, sleep, {
+      ...toFieldValues(sleepDef, sleep),
+      milliseconds: '2500',
+    }).statement
+  ).toMatchObject({milliseconds: 2500});
+
+  const handleDef = typeDef('ZestClientWindowHandle');
+  const handle = {
+    ...newStatement('ZestClientWindowHandle'),
+    url: 'https://a\\.com.*',
+  };
+  const values = toFieldValues(handleDef, handle);
+  expect(values).toMatchObject({
+    windowHandle: 'windowHandle2',
+    url: 'https://a\\.com.*',
+    regex: true,
+  });
+  expect(
+    applyFieldValues(handleDef, handle, {
+      ...values,
+      windowHandle: 'windowHandle3',
+      regex: false,
+    }).statement
+  ).toMatchObject({windowHandle: 'windowHandle3', regex: false});
+  expect(
+    applyFieldValues(handleDef, handle, {...values, url: ' '}).errors
+  ).toEqual(['URL is required']);
+});
+
+test('the window to close can be changed', () => {
+  const def = typeDef('ZestClientWindowClose');
+  const close = newStatement('ZestClientWindowClose');
+  expect(
+    applyFieldValues(def, close, {
+      ...toFieldValues(def, close),
+      windowHandle: 'windowHandle2',
+    }).statement
+  ).toMatchObject({windowHandle: 'windowHandle2'});
+});
+
 test('applies values, keeping hidden fields', () => {
   const def = typeDef('ZestClientElementSendKeys');
   const stmt = {...newStatement('ZestClientElementSendKeys'), index: 3};
