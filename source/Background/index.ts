@@ -20,10 +20,16 @@
 import 'emoji-log';
 import Browser, {Cookies, Runtime} from 'webextension-polyfill';
 import {isSeparateProfile, profileLocal} from '../utils/profileStorage';
+import {sleep} from '../utils/util';
 import {ReportedStorage} from '../types/ReportedModel';
 import {ZestScript, ZestScriptMessage} from '../types/zestScript/ZestScript';
-import {ZestStatementWindowClose} from '../types/zestScript/ZestStatement';
 import {
+  ZestStatementActionSleep,
+  ZestStatementWindowClose,
+  ZestStatementWindowHandle,
+} from '../types/zestScript/ZestStatement';
+import {
+  DEFAULT_WINDOW_HANDLE,
   GET_ZEST_SCRIPT,
   IS_FULL_EXTENSION,
   LOCAL_STORAGE,
@@ -33,10 +39,26 @@ import {
   SESSION_STORAGE,
   SET_ZEST_STATEMENTS,
   STOP_RECORDING,
+  ZAP_REGISTER_POPUP,
   ZEST_SCRIPT,
 } from '../utils/constants';
 
 console.log('ZAP Service Worker 👋');
+
+let windowHandleCounter = 1;
+const popupTabHandles = new Map<number, string>();
+// Changed when the script is reset, so that a popup from before is ignored
+let popupGeneration = 0;
+
+const POPUP_WINDOW_SLEEP_MS = 10000;
+// A statement sent by a popup just before it closed, e.g. for the click that
+// closed it, can arrive after the tab has been removed
+const POPUP_CLOSE_DELAY_MS = 500;
+
+interface RegisterPopupMessage {
+  type: string;
+  url?: string;
+}
 
 /*
   We check the storage on every page, so need to record which storage events we have reported to ZAP here so that we dont keep sending the same events.
@@ -62,6 +84,7 @@ const restorePromise = profileLocal
       saved.zestCurIndex as number
     );
   });
+
 /*
   A callback URL will only be available if the browser has been launched from ZAP, otherwise call the individual endpoints
 */
@@ -292,6 +315,9 @@ async function handleMessage(
     case RESET_ZEST_SCRIPT:
       await inOrder(async () => {
         zestScript.reset();
+        windowHandleCounter = 1;
+        popupTabHandles.clear();
+        popupGeneration += 1;
         await storeScript();
       });
       break;
@@ -302,6 +328,9 @@ async function handleMessage(
           const {zapclosewindowhandle} = await Browser.storage.sync.get({
             zapclosewindowhandle: false,
           });
+          windowHandleCounter = 1;
+          popupTabHandles.clear();
+          popupGeneration += 1;
           if (zapclosewindowhandle) {
             const stmt = new ZestStatementWindowClose(0);
             const data = zestScript.addStatement(stmt.toJSON());
@@ -323,19 +352,76 @@ async function handleMessage(
 async function onMessageHandler(
   message: unknown,
   _sender: Runtime.MessageSender
-): Promise<number | ZestScriptMessage> {
+): Promise<number | ZestScriptMessage | string> {
+  const msg = message as MessageEvent;
+
+  if (msg.type === ZAP_REGISTER_POPUP) {
+    // Called by the content script when it detects window.opener !== null.
+    // Assign a new window handle for this popup tab if not already registered.
+    const tabId = _sender.tab?.id;
+    const popupUrl = (msg as unknown as RegisterPopupMessage).url ?? '';
+
+    if (tabId !== undefined) {
+      const cached = popupTabHandles.get(tabId);
+      if (cached !== undefined) {
+        return Promise.resolve(cached);
+      }
+      windowHandleCounter += 1;
+      const handle = `windowHandle${windowHandleCounter}`;
+      popupTabHandles.set(tabId, handle);
+
+      // Emit ZestClientWindowHandle so ZAP's runner can locate and register
+      // this popup window by URL before replaying any popup interactions.
+      // Use regex=true with the origin (scheme+host) so that URL parameters
+      // that change between sessions (nonce, state, etc.) don't break the match.
+      let urlPattern = '.*';
+      try {
+        const parsed = new URL(popupUrl);
+        urlPattern = `${parsed.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*`;
+      } catch {
+        // popupUrl is empty or invalid; fall back to match-all
+      }
+      const items = await Browser.storage.sync.get({
+        zapurl: 'http://zap/',
+        zapkey: 'not set',
+      });
+      // In order with the statements recorded in the pages
+      await inOrder(async () => {
+        const sleepStmt = new ZestStatementActionSleep(POPUP_WINDOW_SLEEP_MS);
+        const sleepStmtData = zestScript.addStatement(sleepStmt.toJSON());
+        const stmt = new ZestStatementWindowHandle(handle, urlPattern, true);
+        const stmtData = zestScript.addStatement(stmt.toJSON());
+        if (IS_FULL_EXTENSION) {
+          sendZestScriptToZAP(
+            sleepStmtData,
+            items.zapkey as string,
+            items.zapurl as string
+          );
+          sendZestScriptToZAP(
+            stmtData,
+            items.zapkey as string,
+            items.zapurl as string
+          );
+        }
+        await storeScript();
+      });
+
+      return Promise.resolve(handle);
+    }
+    return Promise.resolve(DEFAULT_WINDOW_HANDLE);
+  }
   let val: number | ZestScriptMessage = 2;
   const items = await Browser.storage.sync.get({
     zapurl: 'http://zap/',
     zapkey: 'not set',
   });
-  const msg = await handleMessage(
-    message as MessageEvent,
+  const result = await handleMessage(
+    msg,
     items.zapurl as string,
     items.zapkey as string
   );
-  if (!(typeof msg === 'boolean')) {
-    val = msg;
+  if (!(typeof result === 'boolean')) {
+    val = result;
   }
   return Promise.resolve(val);
 }
@@ -358,6 +444,30 @@ function cookieChangeHandler(
 }
 
 Browser.runtime.onMessage.addListener(onMessageHandler);
+
+Browser.tabs.onRemoved.addListener(async (tabId) => {
+  const handle = popupTabHandles.get(tabId);
+  if (!handle) return;
+  popupTabHandles.delete(tabId);
+
+  const generation = popupGeneration;
+  await sleep(POPUP_CLOSE_DELAY_MS);
+  if (generation !== popupGeneration) {
+    return;
+  }
+  const items = await Browser.storage.sync.get({
+    zapurl: 'http://zap/',
+    zapkey: 'not set',
+  });
+  await inOrder(async () => {
+    const stmt = new ZestStatementWindowClose(0, handle);
+    const data = zestScript.addStatement(stmt.toJSON());
+    if (IS_FULL_EXTENSION) {
+      sendZestScriptToZAP(data, items.zapkey as string, items.zapurl as string);
+    }
+    await storeScript();
+  });
+});
 
 if (IS_FULL_EXTENSION) {
   Browser.action.onClicked.addListener((_tab: Browser.Tabs.Tab) => {

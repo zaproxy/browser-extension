@@ -17,7 +17,8 @@
   "__firefox__incognito": "spanning",
 
   "permissions": [
-    "storage"
+    "storage",
+    "tabs"
   ],
 
   "host_permissions": [
