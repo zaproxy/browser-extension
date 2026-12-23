@@ -1,8 +1,9 @@
 {
 	"extends": "@abhijithvijayan/tsconfig",
 	"compilerOptions": {
-		"target": "es5",
+		"target": "es2017",
 		"module": "esnext",
+		"moduleResolution": "bundler",
 		"lib": [
 			"dom",
 			"dom.iterable",
